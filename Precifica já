@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>📦 Precifica Já PRO</title>
+
+<script src="https://unpkg.com/html5-qrcode"></script>
+
+<style>
+body { font-family: Arial; background:#f4f4f4; margin:0; }
+
+.container { 
+  background:#fff; 
+  padding:15px; 
+  max-width:500px; 
+  margin:auto; 
+}
+
+#reader {
+  width:100%;
+  border-radius:10px;
+  overflow:hidden;
+  margin-bottom:10px;
+}
+
+input, button { 
+  width:100%; 
+  padding:12px; 
+  margin-top:8px; 
+  font-size:16px; 
+}
+
+button { 
+  background:#007bff; 
+  color:white; 
+  border:none; 
+  border-radius:8px; 
+}
+
+#imagem { max-width:150px; margin-top:10px; border-radius:8px; }
+
+.item { 
+  background:#eee; 
+  padding:10px; 
+  margin-top:5px; 
+  border-radius:8px; 
+}
+</style>
+</head>
+
+<body>
+
+<div class="container">
+
+<div id="reader"></div>
+
+<h2>📦 Precifica Já PRO</h2>
+
+<input type="number" id="codigo" placeholder="Código de barras">
+
+<button onclick="iniciarScanner()">📷 Escanear</button>
+<button onclick="buscarProduto()">🔍 Buscar</button>
+
+<input type="text" id="nomeInput" placeholder="Nome do produto (editar manualmente)">
+
+<input type="file" accept="image/*" capture="environment" onchange="carregarImagem(event)">
+
+<h3 id="nome"></h3>
+<img id="imagem">
+
+<input type="number" id="quantidade" placeholder="Quantidade">
+<input type="number" id="preco" placeholder="Preço de custo">
+<input type="number" id="margem" placeholder="Margem (%)">
+
+<button onclick="calcularVenda()">💰 Sugerir preço</button>
+
+<input type="number" id="precoVenda" placeholder="Preço Venda">
+
+<button onclick="salvarManual()">💾 Salvar Produto</button>
+<button onclick="enviarWhatsApp()">📲 Enviar</button>
+
+<h3>📦 Produtos Salvos</h3>
+<div id="lista"></div>
+
+</div>
+
+<script>
+
+// ===== FORMATAR =====
+function formatarReal(valor) {
+  return valor.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+}
+
+// ===== SCANNER (CORRIGIDO) =====
+let scanner;
+let ativo = false;
+
+function iniciarScanner() {
+
+  if (ativo) return;
+
+  scanner = new Html5Qrcode("reader");
+  ativo = true;
+
+  scanner.start(
+    { facingMode: { exact: "environment" } },
+    { fps: 10, qrbox: 250 },
+    (codigo) => {
+
+      document.getElementById("codigo").value = codigo;
+
+      if (navigator.vibrate) navigator.vibrate(200);
+
+      pararScanner();
+      buscarProduto();
+    }
+  ).catch(err => {
+    alert("Erro na câmera. Use HTTPS ou permita acesso.");
+    console.log(err);
+  });
+}
+
+function pararScanner() {
+  if (scanner && ativo) {
+    scanner.stop().then(() => {
+      ativo = false;
+      document.getElementById("reader").innerHTML = "";
+    });
+  }
+}
+
+// ===== FOTO =====
+function carregarImagem(event) {
+  let reader = new FileReader();
+  reader.onload = function() {
+    document.getElementById("imagem").src = reader.result;
+  }
+  reader.readAsDataURL(event.target.files[0]);
+}
+
+// ===== BUSCAR =====
+async function buscarProduto() {
+
+  let codigo = codigoInput();
+
+  if (!codigo) return alert("Digite o código");
+
+  nome.innerText = "Buscando...";
+
+  let banco = JSON.parse(localStorage.getItem("produtos")) || [];
+
+  let local = banco.find(p => p.codigo === codigo);
+
+  if (local) {
+    preencher(local.nome, local.imagem);
+    return;
+  }
+
+  try {
+    let res = await fetch(`https://world.openfoodfacts.org/api/v0/product/${codigo}.json`);
+    let dados = await res.json();
+
+    if (dados.product) {
+      preencher(dados.product.product_name, dados.product.image_front_url);
+      nomeInput.value = dados.product.product_name;
+      return;
+    }
+
+  } catch (e) {}
+
+  // NÃO ENCONTROU
+  nome.innerText = "Produto não encontrado";
+}
+
+// ===== PREÇO =====
+function calcularVenda() {
+
+  let custo = parseFloat(preco.value);
+  let margem = parseFloat(margem.value);
+
+  if (!custo || !margem) return;
+
+  let venda = custo + (custo * (margem / 100));
+  precoVenda.value = venda.toFixed(2);
+}
+
+// ===== SALVAR =====
+function salvarManual() {
+
+  let produto = {
+    codigo: codigo.value,
+    nome: nomeInput.value || nome.innerText,
+    quantidade: quantidade.value,
+    preco: preco.value,
+    venda: precoVenda.value,
+    imagem: imagem.src
+  };
+
+  let banco = JSON.parse(localStorage.getItem("produtos")) || [];
+
+  banco.push(produto);
+
+  localStorage.setItem("produtos", JSON.stringify(banco));
+
+  listar();
+  limpar();
+}
+
+// ===== WHATSAPP =====
+function enviarWhatsApp() {
+
+  let custo = parseFloat(preco.value);
+  let venda = parseFloat(precoVenda.value);
+
+  let lucro = venda - custo;
+  let percentual = (lucro / venda) * 100;
+
+  let texto =
+`📦 ${nomeInput.value || nome.innerText}
+
+💵 ${formatarReal(custo)} → ${formatarReal(venda)}
+📈 ${formatarReal(lucro)} (${percentual.toFixed(2)}%)`;
+
+  window.open("https://wa.me/?text=" + encodeURIComponent(texto));
+}
+
+// ===== FUNÇÕES =====
+function codigoInput(){ return document.getElementById("codigo").value }
+
+function preencher(nomeP, imagemP) {
+  nome.innerText = nomeP || "Sem nome";
+  nomeInput.value = nomeP || "";
+  imagem.src = imagemP || "";
+}
+
+function listar() {
+
+  let banco = JSON.parse(localStorage.getItem("produtos")) || [];
+
+  lista.innerHTML = "";
+
+  banco.forEach(p => {
+    lista.innerHTML += `
+      <div class="item">
+        <b>${p.nome}</b><br>
+        Código: ${p.codigo}
+      </div>
+    `;
+  });
+}
+
+function limpar() {
+  codigo.value = "";
+  nome.innerText = "";
+  nomeInput.value = "";
+  imagem.src = "";
+  quantidade.value = "";
+  preco.value = "";
+  precoVenda.value = "";
+}
+
+listar();
+
+</script>
+
+</body>
+</html>
